@@ -3,20 +3,38 @@ import * as github from '@actions/github';
 import { resolveConfig } from './config.js';
 import { runScan } from './scanner.js';
 import { toMarkdownReport, writeJsonReport } from './report.js';
+import { formatError } from './errors.js';
+import { ZodError } from 'zod';
 
 const COMMENT_MARKER = '<!-- urldn-link-check-report -->';
 
-function getBooleanInput(name: string, fallback: boolean): boolean {
+export function getBooleanInput(name: string, fallback: boolean): boolean {
   const raw = core.getInput(name);
   if (!raw) return fallback;
-  return raw.toLowerCase() === 'true';
+  switch (raw.trim().toLowerCase()) {
+    case 'true':
+    case 'yes':
+    case 'on':
+    case '1':
+      return true;
+    case 'false':
+    case 'no':
+    case 'off':
+    case '0':
+      return false;
+    default:
+      throw new Error(`Invalid value for "${name}": "${raw}" (expected true or false).`);
+  }
 }
 
-function getNumberInput(name: string, fallback: number): number {
+export function getNumberInput(name: string, fallback: number): number {
   const raw = core.getInput(name);
   if (!raw) return fallback;
   const parsed = Number(raw);
-  return Number.isFinite(parsed) ? parsed : fallback;
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`Invalid value for "${name}": "${raw}" (expected a positive number).`);
+  }
+  return parsed;
 }
 
 /** Main entrypoint used by `action.yml` (`node dist/github.js`). */
@@ -44,7 +62,11 @@ export async function runAction(): Promise<void> {
     const report = await runScan(config);
     const markdown = toMarkdownReport(report);
 
-    await core.summary.addRaw(markdown).write();
+    try {
+      await core.summary.addRaw(markdown).write();
+    } catch (error) {
+      core.warning(`Failed to write step summary: ${formatError(error)}`);
+    }
 
     if (output) {
       await writeJsonReport(report, output);
@@ -60,7 +82,11 @@ export async function runAction(): Promise<void> {
     const pullRequest = context.payload.pull_request;
 
     if (commentOnPr && token && pullRequest) {
-      await upsertPullRequestComment(token, markdown);
+      try {
+        await upsertPullRequestComment(token, markdown);
+      } catch (error) {
+        core.warning(`Failed to update PR comment: ${formatError(error)}`);
+      }
     } else if (commentOnPr && pullRequest && !token) {
       core.warning('Skipping PR comment: no github-token was provided.');
     }
@@ -68,18 +94,29 @@ export async function runAction(): Promise<void> {
     const shouldFail =
       (failOnBroken && report.summary.broken > 0) ||
       (failOnRedirect && report.summary.redirects > 0) ||
-      (failOnHttp && report.summary.insecureHttp > 0);
+      (failOnHttp && report.summary.insecureHttp > 0) ||
+      report.fileErrors.length > 0;
 
     if (shouldFail) {
       core.setFailed(
         `Link check failed: ${report.summary.broken} broken, ${report.summary.redirects} redirects, ` +
-          `${report.summary.insecureHttp} insecure http link(s).`,
+          `${report.summary.insecureHttp} insecure http link(s), ${report.fileErrors.length} file error(s).`,
       );
     } else {
       core.info('Link check passed.');
     }
   } catch (error) {
-    core.setFailed(error instanceof Error ? error.message : String(error));
+    if (error instanceof ZodError) {
+      core.setFailed(
+        [
+          'Invalid configuration:',
+          ...error.issues.map((issue) => `- ${issue.path.join('.') || 'options'}: ${issue.message}`),
+        ].join('\n'),
+      );
+    } else {
+      core.setFailed(formatError(error));
+    }
+    core.debug(formatError(error, true));
   }
 }
 

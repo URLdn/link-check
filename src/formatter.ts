@@ -102,5 +102,12 @@ export function printConsoleReport(report: ScanReport): void {
       `${chalk.red(`${summary.malformed} malformed`)}  ${chalk.yellow(`${summary.insecureHttp} http`)}  ` +
       `${chalk.cyan(`${summary.tooLong} long`)}`,
   );
+  if (report.fileErrors.length > 0) {
+    console.log(chalk.red(`\n✖ File errors (${report.fileErrors.length})`));
+    for (const fileError of report.fileErrors) {
+      console.log(`  ${chalk.red('✖')} ${fileError.file}`);
+      console.log(chalk.dim(`      ${fileError.message}`));
+    }
+  }
   console.log('');
 }

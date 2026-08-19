@@ -14,3 +14,5 @@ export { toJsonReport, toMarkdownReport, writeJsonReport, writeMarkdownReport } 
 export type { JsonReport } from './report.js';
 
 export { printConsoleReport, printVerboseLine } from './formatter.js';
+
+export { formatError, getErrorCode, getErrorMessage } from './errors.js';

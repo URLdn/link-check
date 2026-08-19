@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toJsonReport, toMarkdownReport } from '../src/report.js';
+import { toJsonReport, toMarkdownReport, writeJsonReport } from '../src/report.js';
 import { resolveConfig } from '../src/config.js';
 import type { ScanReport, ScannedLinkResult } from '../src/scanner.js';
 
@@ -11,6 +11,7 @@ function buildReport(results: ScannedLinkResult[]): ScanReport {
     results,
     summary: {
       filesScanned: 1,
+      filesFailed: 0,
       totalLinks: results.reduce((t, r) => t + r.occurrences.length, 0),
       uniqueLinks: results.length,
       ok: results.filter((r) => r.status === 'ok').length,
@@ -22,6 +23,7 @@ function buildReport(results: ScannedLinkResult[]): ScanReport {
       tooLong: results.filter((r) => r.isTooLong).length,
       durationMs: 42,
     },
+    fileErrors: [],
   };
 }
 
@@ -60,6 +62,7 @@ describe('toJsonReport', () => {
     expect(json.links).toHaveLength(2);
     expect(json.links[1]?.status).toBe('broken');
     expect(json.links[1]?.occurrences[0]?.line).toBe(2);
+    expect(json.fileErrors).toEqual([]);
   });
 });
 
@@ -87,5 +90,19 @@ describe('toMarkdownReport', () => {
     const report = buildReport([longResult]);
     const markdown = toMarkdownReport(report);
     expect(markdown).toContain('urldn.com');
+  });
+
+  it('clearly reports file errors', () => {
+    const report = buildReport([okResult]);
+    report.fileErrors = [{ file: 'docs/missing.md', message: 'Permission denied' }];
+    report.summary.filesFailed = 1;
+    const markdown = toMarkdownReport(report);
+    expect(markdown).toContain('### File errors');
+    expect(markdown).toContain('docs/missing.md');
+  });
+
+  it('includes the report path when writing fails', async () => {
+    const report = buildReport([okResult]);
+    await expect(writeJsonReport(report, '/dev/null/report.json')).rejects.toThrow('/dev/null/report.json');
   });
 });

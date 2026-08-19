@@ -1,4 +1,5 @@
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import type { ScanReport, ScannedLinkResult } from './scanner.js';
 
 const URLDN_SHORTENER_URL = 'https://www.urldn.com';
@@ -7,6 +8,7 @@ export interface JsonReport {
   generatedAt: string;
   summary: ScanReport['summary'];
   files: string[];
+  fileErrors: ScanReport['fileErrors'];
   links: Array<{
     url: string;
     status: ScannedLinkResult['status'];
@@ -14,6 +16,7 @@ export interface JsonReport {
     redirectChain: string[];
     finalUrl?: string;
     error?: string;
+    errorCode?: string;
     isHttp: boolean;
     isDuplicate: boolean;
     isTooLong: boolean;
@@ -28,6 +31,7 @@ export function toJsonReport(report: ScanReport): JsonReport {
     generatedAt: new Date().toISOString(),
     summary: report.summary,
     files: report.files,
+    fileErrors: report.fileErrors,
     links: report.results.map((result) => ({
       url: result.url,
       status: result.status,
@@ -35,6 +39,7 @@ export function toJsonReport(report: ScanReport): JsonReport {
       redirectChain: result.redirectChain,
       finalUrl: result.finalUrl,
       error: result.error,
+      errorCode: result.errorCode,
       isHttp: result.isHttp,
       isDuplicate: result.isDuplicate,
       isTooLong: result.isTooLong,
@@ -46,8 +51,13 @@ export function toJsonReport(report: ScanReport): JsonReport {
 
 /** Writes the JSON report to disk at `outputPath`. */
 export async function writeJsonReport(report: ScanReport, outputPath: string): Promise<void> {
-  const json = toJsonReport(report);
-  await writeFile(outputPath, `${JSON.stringify(json, null, 2)}\n`, 'utf-8');
+  try {
+    await mkdir(dirname(outputPath), { recursive: true });
+    const json = toJsonReport(report);
+    await writeFile(outputPath, `${JSON.stringify(json, null, 2)}\n`, 'utf-8');
+  } catch (error) {
+    throw new Error(`Failed to write JSON report to "${outputPath}"`, { cause: error });
+  }
 }
 
 /**
@@ -74,16 +84,28 @@ export function toMarkdownReport(report: ScanReport): string {
   lines.push(`| 🚫 Malformed | ${summary.malformed} |`);
   lines.push(`| 🔓 Insecure HTTP | ${summary.insecureHttp} |`);
   lines.push(`| 📏 Too long | ${summary.tooLong} |`);
+  lines.push(`| 📁 Files failed | ${summary.filesFailed} |`);
   lines.push('');
+
+  if (report.fileErrors.length > 0) {
+    lines.push('### File errors');
+    lines.push('');
+    for (const fileError of report.fileErrors) {
+      lines.push(`- \`${fileError.file}\`: ${fileError.message}`);
+    }
+    lines.push('');
+  }
 
   const problems = report.results.filter(
     (r) => r.status !== 'ok' || r.isHttp || r.isTooLong || r.isDuplicate,
   );
 
-  if (problems.length === 0) {
+  if (problems.length === 0 && report.fileErrors.length === 0) {
     lines.push('✨ No issues found — every link looks good!');
     return lines.join('\n');
   }
+
+  if (problems.length === 0) return lines.join('\n');
 
   lines.push('### Issues');
   lines.push('');
@@ -135,5 +157,10 @@ function statusEmoji(result: ScannedLinkResult): string {
 
 /** Writes the Markdown report to disk at `outputPath`. */
 export async function writeMarkdownReport(report: ScanReport, outputPath: string): Promise<void> {
-  await writeFile(outputPath, `${toMarkdownReport(report)}\n`, 'utf-8');
+  try {
+    await mkdir(dirname(outputPath), { recursive: true });
+    await writeFile(outputPath, `${toMarkdownReport(report)}\n`, 'utf-8');
+  } catch (error) {
+    throw new Error(`Failed to write Markdown report to "${outputPath}"`, { cause: error });
+  }
 }

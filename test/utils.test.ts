@@ -8,6 +8,7 @@ import {
   runWithConcurrency,
   truncateUrl,
 } from '../src/utils.js';
+import { formatError } from '../src/errors.js';
 
 describe('isValidUrl', () => {
   it('accepts http and https URLs', () => {
@@ -104,5 +105,33 @@ describe('runWithConcurrency', () => {
   it('handles an empty array', async () => {
     const results = await runWithConcurrency([], 4, async (item) => item);
     expect(results).toEqual([]);
+  });
+
+  it('waits for all workers and aggregates their errors', async () => {
+    const errors = [new Error('first'), new Error('second')];
+    await expect(
+      runWithConcurrency([1, 2], 2, async (item) => {
+        throw errors[item - 1];
+      }),
+    ).rejects.toMatchObject({
+      name: 'AggregateError',
+      errors,
+    });
+  });
+});
+
+describe('formatError', () => {
+  it('renders nested AggregateError causes', () => {
+    const aggregate = new AggregateError(
+      [new Error('first failure'), new AggregateError([new Error('nested failure')], 'nested aggregate')],
+      'concurrent work failed',
+    );
+
+    const formatted = formatError(new Error('scan failed', { cause: aggregate }));
+
+    expect(formatted).toContain('scan failed');
+    expect(formatted).toContain('concurrent work failed');
+    expect(formatted).toContain('first failure');
+    expect(formatted).toContain('nested failure');
   });
 });

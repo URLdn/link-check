@@ -4,7 +4,8 @@ import type { Config } from './config.js';
 import { DEFAULT_FILE_PATTERNS, DEFAULT_IGNORE_PATTERNS } from './config.js';
 import { extractLinksFromMarkdown, type ExtractedLink } from './markdown.js';
 import { checkUrl, type CheckResult } from './checker.js';
-import { runWithConcurrency, matchesIgnorePattern } from './utils.js';
+import { isInsecureHttp, runWithConcurrency, matchesIgnorePattern } from './utils.js';
+import { formatError, getErrorCode } from './errors.js';
 
 export interface LinkOccurrence extends ExtractedLink {
   file: string;
@@ -18,6 +19,7 @@ export interface ScannedLinkResult extends CheckResult {
 
 export interface ScanSummary {
   filesScanned: number;
+  filesFailed: number;
   totalLinks: number;
   uniqueLinks: number;
   ok: number;
@@ -35,6 +37,7 @@ export interface ScanReport {
   summary: ScanSummary;
   results: ScannedLinkResult[];
   files: string[];
+  fileErrors: Array<{ file: string; message: string }>;
 }
 
 export interface ScanEvents {
@@ -77,9 +80,16 @@ export async function runScan(config: Config, events: ScanEvents = {}): Promise<
   events.onFileFound?.(files);
 
   const occurrencesByUrl = new Map<string, LinkOccurrence[]>();
+  const fileErrors: Array<{ file: string; message: string }> = [];
 
   for (const file of files) {
-    const content = await readFile(file, 'utf-8');
+    let content: string;
+    try {
+      content = await readFile(file, 'utf-8');
+    } catch (error) {
+      fileErrors.push({ file, message: formatError(error) });
+      continue;
+    }
     const links = extractLinksFromMarkdown(content);
     for (const link of links) {
       if (matchesIgnorePattern(link.url, config.ignore)) continue;
@@ -94,27 +104,49 @@ export async function runScan(config: Config, events: ScanEvents = {}): Promise<
   const check = events.checkUrlFn ?? ((url: string, timeout: number) => checkUrl(url, { timeout }));
 
   const results = await runWithConcurrency(uniqueUrls, config.concurrency, async (url) => {
-    const checkResult = await check(url, config.timeout);
     const occurrences = occurrencesByUrl.get(url) ?? [];
-    const scanned: ScannedLinkResult = {
-      ...checkResult,
-      occurrences,
-      isDuplicate: occurrences.length > 1,
-      isTooLong: url.length > config.maxUrlLength,
-    };
+    let scanned: ScannedLinkResult;
+    try {
+      const checkResult = await check(url, config.timeout);
+      scanned = {
+        ...checkResult,
+        occurrences,
+        isDuplicate: occurrences.length > 1,
+        isTooLong: url.length > config.maxUrlLength,
+      };
+    } catch (error) {
+      scanned = {
+        url,
+        status: 'broken',
+        redirectChain: [],
+        isHttp: isInsecureHttp(url),
+        durationMs: 0,
+        error: formatError(error),
+        errorCode: getErrorCode(error),
+        occurrences,
+        isDuplicate: occurrences.length > 1,
+        isTooLong: url.length > config.maxUrlLength,
+      };
+    }
     checkedCount += 1;
     events.onLinkChecked?.(scanned, checkedCount, uniqueUrls.length);
     return scanned;
   });
 
-  const summary = summarize(results, files.length, started);
+  const summary = summarize(results, files.length, fileErrors.length, started);
 
-  return { config, summary, results, files };
+  return { config, summary, results, files, fileErrors };
 }
 
-function summarize(results: ScannedLinkResult[], filesScanned: number, started: number): ScanSummary {
+function summarize(
+  results: ScannedLinkResult[],
+  filesScanned: number,
+  filesFailed: number,
+  started: number,
+): ScanSummary {
   const summary: ScanSummary = {
     filesScanned,
+    filesFailed,
     totalLinks: results.reduce((total, r) => total + r.occurrences.length, 0),
     uniqueLinks: results.length,
     ok: 0,
