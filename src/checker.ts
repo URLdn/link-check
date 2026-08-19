@@ -21,6 +21,8 @@ export interface CheckResult {
 }
 
 const MAX_REDIRECTS = 10;
+/** Upper bound on a response body pulled into memory during the GET fallback. */
+const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 
 /**
  * Checks a single URL and classifies the result. HTTP is always attempted
@@ -126,6 +128,8 @@ export async function performRequest(url: string, timeout: number): Promise<RawR
   const client = axios.create({
     timeout,
     maxRedirects: 0,
+    maxContentLength: MAX_RESPONSE_BYTES,
+    maxBodyLength: MAX_RESPONSE_BYTES,
     validateStatus: () => true,
     headers: {
       'User-Agent': 'urldn-link-check (+https://github.com/urldn/link-check)',
@@ -148,6 +152,9 @@ export async function performRequest(url: string, timeout: number): Promise<RawR
 
     if (response.status >= 300 && response.status < 400 && response.headers.location) {
       const nextUrl = new URL(String(response.headers.location), currentUrl).toString();
+      if (!isValidUrl(nextUrl)) {
+        throw new Error('Redirect target uses an unsupported protocol');
+      }
       redirectChain.push(currentUrl);
       currentUrl = nextUrl;
       continue;

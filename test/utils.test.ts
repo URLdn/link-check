@@ -5,9 +5,24 @@ import {
   isInsecureHttp,
   isValidUrl,
   matchesIgnorePattern,
+  redactUrlCredentials,
   runWithConcurrency,
   truncateUrl,
 } from '../src/utils.js';
+
+describe('redactUrlCredentials', () => {
+  it('replaces basic-auth userinfo with a placeholder', () => {
+    expect(redactUrlCredentials('https://alice:s3cret@example.com/docs')).toBe(
+      'https://***:***@example.com/docs',
+    );
+    expect(redactUrlCredentials('https://token@example.com/')).toBe('https://***@example.com/');
+  });
+
+  it('leaves URLs without credentials and non-URLs untouched', () => {
+    expect(redactUrlCredentials('https://example.com/docs')).toBe('https://example.com/docs');
+    expect(redactUrlCredentials('not a url')).toBe('not a url');
+  });
+});
 
 describe('isValidUrl', () => {
   it('accepts http and https URLs', () => {

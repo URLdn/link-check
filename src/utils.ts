@@ -46,6 +46,23 @@ export function isInsecureHttp(candidate: string): boolean {
 }
 
 /**
+ * Removes any `user:password@` userinfo from a URL so that credentials
+ * embedded in a link are never echoed into logs, reports, or PR comments.
+ * Non-URL strings are returned unchanged.
+ */
+export function redactUrlCredentials(candidate: string): string {
+  try {
+    const parsed = new URL(candidate);
+    if (!parsed.username && !parsed.password) return candidate;
+    if (parsed.username) parsed.username = '***';
+    if (parsed.password) parsed.password = '***';
+    return parsed.toString();
+  } catch {
+    return candidate;
+  }
+}
+
+/**
  * Very small glob-ish matcher for ignore patterns. Supports `*` (any run of
  * non-slash characters) and `**` (any run of characters, including `/`).
  * This intentionally avoids pulling in a second glob dependency just for
@@ -80,7 +97,8 @@ export function formatDuration(ms: number): string {
 }
 
 /** Truncates a URL for display purposes, keeping the start and end visible. */
-export function truncateUrl(url: string, maxLength = 70): string {
+export function truncateUrl(rawUrl: string, maxLength = 70): string {
+  const url = redactUrlCredentials(rawUrl);
   if (url.length <= maxLength) return url;
   const headLength = Math.ceil((maxLength - 3) * 0.6);
   const tailLength = maxLength - 3 - headLength;

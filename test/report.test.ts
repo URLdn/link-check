@@ -78,6 +78,35 @@ describe('toMarkdownReport', () => {
     expect(markdown).not.toContain('No issues found');
   });
 
+  it('redacts credentials embedded in scanned URLs', () => {
+    const credentialResult: ScannedLinkResult = {
+      ...brokenResult,
+      url: 'https://user:hunter2@example.com/private',
+      redirectChain: ['https://user:hunter2@example.com/private'],
+      finalUrl: 'https://user:hunter2@example.com/moved',
+    };
+    const report = buildReport([credentialResult]);
+
+    const markdown = toMarkdownReport(report);
+    expect(markdown).not.toContain('hunter2');
+    expect(markdown).toContain('https://***:***@example.com/private');
+
+    const json = toJsonReport(report);
+    expect(JSON.stringify(json)).not.toContain('hunter2');
+  });
+
+  it('neutralizes Markdown injected through a URL or error message', () => {
+    const injectedResult: ScannedLinkResult = {
+      ...brokenResult,
+      url: 'https://example.com/`</details><img src=x>',
+      error: 'boom`\n\n### injected heading',
+    };
+    const markdown = toMarkdownReport(buildReport([injectedResult]));
+
+    expect(markdown).toContain('``https://example.com/`</details><img src=x>``');
+    expect(markdown).not.toContain('\n### injected heading');
+  });
+
   it('suggests URLDN for long URLs', () => {
     const longResult: ScannedLinkResult = {
       ...okResult,

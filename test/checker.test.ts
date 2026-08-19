@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { checkUrl } from '../src/checker.js';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { checkUrl, performRequest } from '../src/checker.js';
 
 describe('checkUrl', () => {
   it('classifies a 200 response as ok', async () => {
@@ -90,5 +92,47 @@ describe('checkUrl', () => {
     });
     expect(result.status).toBe('broken');
     expect(result.error).toContain('ENOTFOUND');
+  });
+});
+
+describe('performRequest', () => {
+  let server: Server | undefined;
+
+  afterEach(async () => {
+    if (!server) return;
+    await new Promise<void>((resolve) => server?.close(() => resolve()));
+    server = undefined;
+  });
+
+  async function listen(handler: Parameters<typeof createServer>[1]): Promise<string> {
+    server = createServer(handler);
+    await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    return `http://127.0.0.1:${port}`;
+  }
+
+  it('refuses to follow a redirect to a non-http(s) protocol', async () => {
+    const base = await listen((_req, res) => {
+      res.writeHead(302, { location: 'file:///etc/passwd' });
+      res.end();
+    });
+
+    await expect(performRequest(`${base}/redirect`, 5000)).rejects.toThrow(
+      /unsupported protocol/i,
+    );
+  });
+
+  it('rejects responses whose body exceeds the size limit', async () => {
+    const base = await listen((req, res) => {
+      if (req.method === 'HEAD') {
+        res.writeHead(405);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('x'.repeat(6 * 1024 * 1024));
+    });
+
+    await expect(performRequest(`${base}/huge`, 10_000)).rejects.toThrow(/maxContentLength|size/i);
   });
 });

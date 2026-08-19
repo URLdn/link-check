@@ -30,6 +30,7 @@ export async function runAction(): Promise<void> {
     const output = core.getInput('output') || undefined;
     const commentOnPr = getBooleanInput('comment-on-pr', true);
     const token = core.getInput('github-token') || process.env.GITHUB_TOKEN;
+    if (token) core.setSecret(token);
 
     const config = resolveConfig({
       path,

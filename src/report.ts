@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import type { ScanReport, ScannedLinkResult } from './scanner.js';
+import { redactUrlCredentials } from './utils.js';
 
 const URLDN_SHORTENER_URL = 'https://www.urldn.com';
 
@@ -29,11 +30,11 @@ export function toJsonReport(report: ScanReport): JsonReport {
     summary: report.summary,
     files: report.files,
     links: report.results.map((result) => ({
-      url: result.url,
+      url: redactUrlCredentials(result.url),
       status: result.status,
       statusCode: result.statusCode,
-      redirectChain: result.redirectChain,
-      finalUrl: result.finalUrl,
+      redirectChain: result.redirectChain.map(redactUrlCredentials),
+      finalUrl: result.finalUrl ? redactUrlCredentials(result.finalUrl) : undefined,
       error: result.error,
       isHttp: result.isHttp,
       isDuplicate: result.isDuplicate,
@@ -89,14 +90,17 @@ export function toMarkdownReport(report: ScanReport): string {
   lines.push('');
 
   for (const result of problems) {
-    lines.push(`#### ${statusEmoji(result)} \`${result.url}\``);
+    lines.push(`#### ${statusEmoji(result)} ${inlineCode(redactUrlCredentials(result.url))}`);
     for (const occurrence of result.occurrences) {
-      lines.push(`- ${occurrence.file}:${occurrence.line}:${occurrence.column}`);
+      lines.push(`- ${inlineCode(`${occurrence.file}:${occurrence.line}:${occurrence.column}`)}`);
     }
-    if (result.error) lines.push(`- Error: ${result.error}`);
+    if (result.error) lines.push(`- Error: ${inlineCode(result.error)}`);
     if (result.statusCode) lines.push(`- HTTP status: ${result.statusCode}`);
     if (result.redirectChain.length > 0) {
-      lines.push(`- Redirect chain: ${[...result.redirectChain, result.finalUrl].join(' → ')}`);
+      const chain = [...result.redirectChain, result.finalUrl ?? '']
+        .filter((hop) => hop.length > 0)
+        .map((hop) => inlineCode(redactUrlCredentials(hop)));
+      lines.push(`- Redirect chain: ${chain.join(' → ')}`);
     }
     if (result.isHttp) {
       lines.push('- ⚠️ Uses insecure `http://` — consider migrating to `https://`.');
@@ -114,6 +118,20 @@ export function toMarkdownReport(report: ScanReport): string {
   }
 
   return lines.join('\n');
+}
+
+/**
+ * Renders arbitrary text as a Markdown inline code span that cannot be
+ * escaped. Content comes from scanned documents (URLs, file paths, server
+ * error messages), so it is untrusted: newlines are collapsed and the
+ * fence is grown to be longer than any backtick run inside the value.
+ */
+function inlineCode(value: string): string {
+  const text = value.replace(/[\r\n]+/g, ' ');
+  const longestRun = Math.max(0, ...Array.from(text.matchAll(/`+/g), (m) => m[0].length));
+  const fence = '`'.repeat(longestRun + 1);
+  const padded = text.startsWith('`') || text.endsWith('`') ? ` ${text} ` : text;
+  return `${fence}${padded}${fence}`;
 }
 
 function statusEmoji(result: ScannedLinkResult): string {
