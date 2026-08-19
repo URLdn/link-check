@@ -100,10 +100,12 @@ export function toMarkdownReport(report: ScanReport): string {
     (r) => r.status !== 'ok' || r.isHttp || r.isTooLong || r.isDuplicate,
   );
 
-  if (problems.length === 0) {
+  if (problems.length === 0 && report.fileErrors.length === 0) {
     lines.push('✨ No issues found — every link looks good!');
     return lines.join('\n');
   }
+
+  if (problems.length === 0) return lines.join('\n');
 
   lines.push('### Issues');
   lines.push('');
