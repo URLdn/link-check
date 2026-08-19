@@ -1,5 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { checkUrl } from '../src/checker.js';
+import axios from 'axios';
+import { describe, expect, it, vi } from 'vitest';
+import { checkUrl, performRequest } from '../src/checker.js';
+
+vi.mock('axios', () => ({
+  default: {
+    create: vi.fn(),
+    isAxiosError: (error: unknown) =>
+      typeof error === 'object' && error !== null && 'isAxiosError' in error,
+  },
+}));
 
 describe('checkUrl', () => {
   it('classifies a 200 response as ok', async () => {
@@ -90,5 +99,54 @@ describe('checkUrl', () => {
     });
     expect(result.status).toBe('broken');
     expect(result.error).toContain('ENOTFOUND');
+  });
+
+  it('includes a wrapped cause chain in network errors', async () => {
+    const headError = new Error('HEAD failed');
+    const getError = new Error('GET failed', { cause: headError });
+    const result = await checkUrl('https://example.com/failure', {
+      timeout: 5000,
+      requestFn: async () => {
+        throw getError;
+      },
+    });
+
+    expect(result.error).toContain('GET failed');
+    expect(result.error).toContain('HEAD failed');
+  });
+
+  it('reports the actual value for non-Error throws', async () => {
+    const result = await checkUrl('https://example.com/failure', {
+      timeout: 5000,
+      requestFn: async () => {
+        throw 'connection refused';
+      },
+    });
+
+    expect(result.error).toContain('connection refused');
+  });
+});
+
+describe('performRequest', () => {
+  it('does not retry a timed-out HEAD request with GET', async () => {
+    const head = vi.fn().mockRejectedValue(Object.assign(new Error('request timeout'), { code: 'ETIMEDOUT' }));
+    const get = vi.fn();
+    vi.mocked(axios.create).mockReturnValue({ head, get } as never);
+
+    await expect(performRequest('https://example.com/slow', 100)).rejects.toMatchObject({
+      code: 'ETIMEDOUT',
+    });
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('preserves the HEAD error as the cause when GET also fails', async () => {
+    const headError = new Error('HEAD rejected');
+    const head = vi.fn().mockRejectedValue(headError);
+    const get = vi.fn().mockRejectedValue(new Error('GET rejected'));
+    vi.mocked(axios.create).mockReturnValue({ head, get } as never);
+
+    await expect(performRequest('https://example.com/failure', 100)).rejects.toMatchObject({
+      cause: headError,
+    });
   });
 });

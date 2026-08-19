@@ -22,7 +22,11 @@ export async function runWithConcurrency<T, R>(
 
   const poolSize = Math.max(1, Math.min(limit, items.length || 1));
   const pool = Array.from({ length: poolSize }, () => next());
-  await Promise.all(pool);
+  const settled = await Promise.allSettled(pool);
+  const errors = settled
+    .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    .map((result) => result.reason as unknown);
+  if (errors.length > 0) throw new AggregateError(errors, 'One or more concurrent tasks failed');
   return results;
 }
 

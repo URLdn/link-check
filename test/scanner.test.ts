@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -62,6 +62,7 @@ describe('runScan', () => {
     expect(report.summary.totalLinks).toBe(3);
     expect(report.summary.broken).toBe(1);
     expect(report.summary.ok).toBe(1);
+    expect(report.fileErrors).toEqual([]);
 
     const good = report.results.find((r) => r.url === 'https://example.com/good');
     expect(good?.isDuplicate).toBe(true);
@@ -90,5 +91,32 @@ describe('runScan', () => {
 
     expect(report.summary.uniqueLinks).toBe(1);
     expect(report.results[0]?.url).toBe('https://example.com/public');
+  });
+
+  it('turns an unexpected worker throw into a broken result', async () => {
+    await writeFile(join(dir, 'a.md'), '[bad](https://example.com/throws)');
+
+    const config = resolveConfig({ path: dir });
+    const report = await runScan(config, {
+      checkUrlFn: async () => {
+        throw new Error('injected checker failure');
+      },
+    });
+
+    expect(report.summary.broken).toBe(1);
+    expect(report.results[0]?.status).toBe('broken');
+    expect(report.results[0]?.error).toContain('injected checker failure');
+  });
+
+  it('records an unreadable file and continues scanning other files', async () => {
+    await writeFile(join(dir, 'good.md'), '[good](https://example.com/good)');
+    await symlink(join(dir, 'missing.md'), join(dir, 'unreadable.md'));
+
+    const config = resolveConfig({ path: dir });
+    const report = await runScan(config, { checkUrlFn: fakeCheck({}) });
+
+    expect(report.results.map((result) => result.url)).toEqual(['https://example.com/good']);
+    expect(report.summary.filesFailed).toBe(1);
+    expect(report.fileErrors[0]?.file).toContain('unreadable.md');
   });
 });

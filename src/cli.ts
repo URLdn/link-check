@@ -5,6 +5,8 @@ import { resolveConfig } from './config.js';
 import { runScan } from './scanner.js';
 import { printConsoleReport, printVerboseLine } from './formatter.js';
 import { toJsonReport, toMarkdownReport, writeJsonReport } from './report.js';
+import { formatError } from './errors.js';
+import { ZodError } from 'zod';
 import packageJson from '../package.json' with { type: 'json' };
 
 const program = new Command();
@@ -49,25 +51,26 @@ interface CliOptions {
 async function main(path: string, rawOptions: Record<string, unknown>): Promise<void> {
   const options = rawOptions as unknown as CliOptions;
 
-  const config = resolveConfig({
-    path,
-    json: options.json,
-    markdown: options.markdown,
-    failOnBroken: options.failOnBroken,
-    failOnRedirect: options.failOnRedirect,
-    failOnHttp: options.failOnHttp,
-    maxUrlLength: Number(options.maxUrlLength),
-    ignore: options.ignore ?? [],
-    timeout: Number(options.timeout),
-    concurrency: Number(options.concurrency),
-    verbose: options.verbose,
-    output: options.output,
-  });
-
-  const useSpinner = !config.json && !config.markdown && !config.verbose && process.stdout.isTTY;
-  const spinner = useSpinner ? ora('Scanning for links...').start() : undefined;
+  let spinner: ReturnType<typeof ora> | undefined;
 
   try {
+    const config = resolveConfig({
+      path,
+      json: options.json,
+      markdown: options.markdown,
+      failOnBroken: options.failOnBroken,
+      failOnRedirect: options.failOnRedirect,
+      failOnHttp: options.failOnHttp,
+      maxUrlLength: parseNumericOption('--max-url-length', options.maxUrlLength),
+      ignore: options.ignore ?? [],
+      timeout: parseNumericOption('--timeout', options.timeout),
+      concurrency: parseNumericOption('--concurrency', options.concurrency),
+      verbose: options.verbose,
+      output: options.output,
+    });
+
+    const useSpinner = !config.json && !config.markdown && !config.verbose && process.stdout.isTTY;
+    spinner = useSpinner ? ora('Scanning for links...').start() : undefined;
     const report = await runScan(config, {
       onFileFound: (files) => {
         if (spinner) spinner.text = `Found ${files.length} file(s). Checking links...`;
@@ -99,15 +102,30 @@ async function main(path: string, rawOptions: Record<string, unknown>): Promise<
       (config.failOnRedirect && report.summary.redirects > 0) ||
       (config.failOnHttp && report.summary.insecureHttp > 0);
 
-    process.exitCode = shouldFail ? 1 : 0;
+    process.exitCode = report.fileErrors.length > 0 ? 2 : shouldFail ? 1 : 0;
   } catch (error) {
     spinner?.fail('Scan failed');
-    console.error(chalk.red(error instanceof Error ? error.message : String(error)));
+    if (error instanceof ZodError) {
+      console.error(chalk.red('Invalid configuration:'));
+      for (const issue of error.issues) {
+        console.error(chalk.red(`- ${issue.path.join('.') || 'options'}: ${issue.message}`));
+      }
+    } else {
+      console.error(chalk.red(formatError(error, options.verbose)));
+    }
     process.exitCode = 2;
   }
 }
 
+function parseNumericOption(flag: string, value: string): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`Invalid value for ${flag}: "${value}" (expected a positive integer).`);
+  }
+  return parsed;
+}
+
 program.parseAsync(process.argv).catch((error: unknown) => {
-  console.error(chalk.red(error instanceof Error ? error.message : String(error)));
+  console.error(chalk.red(formatError(error)));
   process.exitCode = 2;
 });

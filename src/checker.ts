@@ -1,4 +1,5 @@
-import axios, { type AxiosError } from 'axios';
+import axios from 'axios';
+import { formatError, getErrorCode } from './errors.js';
 import { isInsecureHttp, isValidUrl } from './utils.js';
 
 export type LinkStatus = 'ok' | 'redirect' | 'broken' | 'timeout' | 'malformed' | 'insecure-http';
@@ -16,6 +17,7 @@ export interface CheckResult {
   redirectChain: string[];
   finalUrl?: string;
   error?: string;
+  errorCode?: string;
   isHttp: boolean;
   durationMs: number;
 }
@@ -85,9 +87,15 @@ export async function checkUrl(url: string, options: CheckOptions): Promise<Chec
     };
   } catch (error) {
     const durationMs = Date.now() - started;
-    const axiosError = error as AxiosError;
+    const axiosError = axios.isAxiosError(error) ? error : undefined;
+    const errorCode = axiosError?.code ?? getErrorCode(error);
 
-    if (axiosError.code === 'ECONNABORTED' || axiosError.message?.includes('timeout')) {
+    if (
+      errorCode === 'ECONNABORTED' ||
+      errorCode === 'ETIMEDOUT' ||
+      errorCode === 'ERR_CANCELED' ||
+      (error instanceof Error && error.message.includes('timeout'))
+    ) {
       return {
         url,
         status: 'timeout',
@@ -95,6 +103,7 @@ export async function checkUrl(url: string, options: CheckOptions): Promise<Chec
         isHttp,
         durationMs,
         error: `Request timed out after ${options.timeout}ms`,
+        errorCode,
       };
     }
 
@@ -104,7 +113,8 @@ export async function checkUrl(url: string, options: CheckOptions): Promise<Chec
       redirectChain: [],
       isHttp,
       durationMs,
-      error: axiosError.message ?? 'Unknown network error',
+      error: formatError(error),
+      errorCode,
     };
   }
 }
@@ -138,11 +148,22 @@ export async function performRequest(url: string, timeout: number): Promise<RawR
     let response;
     try {
       response = await client.head(currentUrl);
-      // Some servers (incorrectly) reject HEAD; retry with GET in that case.
-      if (response.status === 405 || response.status === 501) {
+    } catch (headError) {
+      if (isTimeoutOrCancellation(headError)) throw headError;
+      try {
         response = await client.get(currentUrl);
+      } catch (getError) {
+        const wrapped = new Error(`GET request failed after HEAD request failed: ${formatError(getError)}`, {
+          cause: headError,
+        });
+        const code = getErrorCode(getError);
+        if (code) Object.assign(wrapped, { code });
+        throw wrapped;
       }
-    } catch {
+    }
+
+    // Some servers (incorrectly) reject HEAD; retry with GET in that case.
+    if (response.status === 405 || response.status === 501) {
       response = await client.get(currentUrl);
     }
 
@@ -157,4 +178,10 @@ export async function performRequest(url: string, timeout: number): Promise<RawR
   }
 
   throw new Error(`Too many redirects (> ${MAX_REDIRECTS})`);
+}
+
+function isTimeoutOrCancellation(error: unknown): boolean {
+  const code = getErrorCode(error);
+  if (code === 'ECONNABORTED' || code === 'ETIMEDOUT' || code === 'ERR_CANCELED') return true;
+  return error instanceof Error && /timeout|abort|cancel/i.test(error.message);
 }

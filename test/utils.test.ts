@@ -105,4 +105,16 @@ describe('runWithConcurrency', () => {
     const results = await runWithConcurrency([], 4, async (item) => item);
     expect(results).toEqual([]);
   });
+
+  it('waits for all workers and aggregates their errors', async () => {
+    const errors = [new Error('first'), new Error('second')];
+    await expect(
+      runWithConcurrency([1, 2], 2, async (item) => {
+        throw errors[item - 1];
+      }),
+    ).rejects.toMatchObject({
+      name: 'AggregateError',
+      errors,
+    });
+  });
 });
