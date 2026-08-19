@@ -48,6 +48,19 @@ describe('matchesIgnorePattern', () => {
   it('returns false when nothing matches', () => {
     expect(matchesIgnorePattern('https://example.com/keep', ['internal.example.com'])).toBe(false);
   });
+
+  it('falls back to a substring match with the wildcards removed', () => {
+    expect(matchesIgnorePattern('https://example.com/tracking?id=1', ['tracking*'])).toBe(true);
+  });
+
+  it('escapes regex metacharacters in patterns', () => {
+    expect(matchesIgnorePattern('https://example.com/a+b', ['https://example.com/a+*'])).toBe(true);
+    expect(matchesIgnorePattern('https://example.com/axb', ['https://example.com/a+*'])).toBe(false);
+  });
+
+  it('returns false when there are no patterns', () => {
+    expect(matchesIgnorePattern('https://example.com', [])).toBe(false);
+  });
 });
 
 describe('dedupe', () => {
@@ -104,5 +117,10 @@ describe('runWithConcurrency', () => {
   it('handles an empty array', async () => {
     const results = await runWithConcurrency([], 4, async (item) => item);
     expect(results).toEqual([]);
+  });
+
+  it('clamps a non-positive limit to a single worker', async () => {
+    const results = await runWithConcurrency([1, 2, 3], 0, async (item) => item + 1);
+    expect(results).toEqual([2, 3, 4]);
   });
 });

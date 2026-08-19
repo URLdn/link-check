@@ -74,4 +74,32 @@ describe('extractLinksFromMarkdown', () => {
     const links = extractLinksFromMarkdown('Just plain text, nothing to see here.');
     expect(links).toHaveLength(0);
   });
+
+  it('skips links whose target is only punctuation', () => {
+    const links = extractLinksFromMarkdown('[placeholder](.)');
+    expect(links).toHaveLength(0);
+  });
+
+  it('handles an empty document', () => {
+    expect(extractLinksFromMarkdown('')).toEqual([]);
+  });
+
+  it('resumes extraction after a tilde-fenced code block closes', () => {
+    const content = [
+      '~~~',
+      'https://example.com/in-fence',
+      '~~~',
+      '[after](https://example.com/after)',
+    ].join('\n');
+
+    const links = extractLinksFromMarkdown(content);
+
+    expect(links.map((l) => l.url)).toEqual(['https://example.com/after']);
+  });
+
+  it('does not close a backtick fence with a tilde fence', () => {
+    const content = ['```', '~~~', 'https://example.com/still-in-fence', '```', ''].join('\n');
+
+    expect(extractLinksFromMarkdown(content)).toEqual([]);
+  });
 });

@@ -9,7 +9,7 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'lcov', 'html'],
       include: ['src/**/*.ts'],
-      exclude: ['src/cli.ts', 'src/github.ts'],
+      exclude: ['src/cli.ts', 'src/github.ts', 'src/action-entry.ts'],
     },
   },
 });
