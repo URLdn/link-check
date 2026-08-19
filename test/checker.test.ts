@@ -81,6 +81,19 @@ describe('checkUrl', () => {
     expect(result.status).toBe('timeout');
   });
 
+  it('classifies a 2xx response reached through redirects as redirect', async () => {
+    const result = await checkUrl('https://example.com/old', {
+      timeout: 5000,
+      requestFn: async () => ({
+        statusCode: 200,
+        redirectChain: ['https://example.com/old'],
+        finalUrl: 'https://example.com/new',
+      }),
+    });
+    expect(result.status).toBe('redirect');
+    expect(result.statusCode).toBe(200);
+  });
+
   it('classifies a generic network error as broken', async () => {
     const result = await checkUrl('https://example.com/dns-fail', {
       timeout: 5000,
@@ -90,5 +103,16 @@ describe('checkUrl', () => {
     });
     expect(result.status).toBe('broken');
     expect(result.error).toContain('ENOTFOUND');
+  });
+
+  it('falls back to a generic error message when the failure has none', async () => {
+    const result = await checkUrl('https://example.com/odd-failure', {
+      timeout: 5000,
+      requestFn: async () => {
+        throw {};
+      },
+    });
+    expect(result.status).toBe('broken');
+    expect(result.error).toBe('Unknown network error');
   });
 });
