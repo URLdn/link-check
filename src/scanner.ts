@@ -5,6 +5,7 @@ import { DEFAULT_FILE_PATTERNS, DEFAULT_IGNORE_PATTERNS } from './config.js';
 import { extractLinksFromMarkdown, type ExtractedLink } from './markdown.js';
 import { checkUrl, type CheckResult } from './checker.js';
 import { runWithConcurrency, matchesIgnorePattern } from './utils.js';
+import { STATUS_SUMMARY_KEY, type StatusCounts } from './link-status.js';
 
 export interface LinkOccurrence extends ExtractedLink {
   file: string;
@@ -16,17 +17,10 @@ export interface ScannedLinkResult extends CheckResult {
   isTooLong: boolean;
 }
 
-export interface ScanSummary {
+export interface ScanSummary extends StatusCounts {
   filesScanned: number;
   totalLinks: number;
   uniqueLinks: number;
-  ok: number;
-  redirects: number;
-  broken: number;
-  timeouts: number;
-  malformed: number;
-  insecureHttp: number;
-  tooLong: number;
   durationMs: number;
 }
 
@@ -128,11 +122,8 @@ function summarize(results: ScannedLinkResult[], filesScanned: number, started: 
   };
 
   for (const result of results) {
-    if (result.status === 'ok') summary.ok += 1;
-    if (result.status === 'redirect') summary.redirects += 1;
-    if (result.status === 'broken') summary.broken += 1;
-    if (result.status === 'timeout') summary.timeouts += 1;
-    if (result.status === 'malformed') summary.malformed += 1;
+    const statusKey = STATUS_SUMMARY_KEY[result.status];
+    if (statusKey) summary[statusKey] += 1;
     if (result.isHttp) summary.insecureHttp += 1;
     if (result.isTooLong) summary.tooLong += 1;
   }

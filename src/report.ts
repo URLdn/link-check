@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import type { ScanReport, ScannedLinkResult } from './scanner.js';
-
-const URLDN_SHORTENER_URL = 'https://www.urldn.com';
+import { URLDN_SHORTENER_URL } from './constants.js';
+import { hasIssue, STATUS_DISPLAY, SUMMARY_ROWS } from './link-status.js';
 
 export interface JsonReport {
   generatedAt: string;
@@ -67,18 +67,12 @@ export function toMarkdownReport(report: ScanReport): string {
   lines.push('');
   lines.push('| Status | Count |');
   lines.push('| --- | --- |');
-  lines.push(`| ✅ OK | ${summary.ok} |`);
-  lines.push(`| ↪️ Redirect | ${summary.redirects} |`);
-  lines.push(`| ❌ Broken | ${summary.broken} |`);
-  lines.push(`| ⏱️ Timeout | ${summary.timeouts} |`);
-  lines.push(`| 🚫 Malformed | ${summary.malformed} |`);
-  lines.push(`| 🔓 Insecure HTTP | ${summary.insecureHttp} |`);
-  lines.push(`| 📏 Too long | ${summary.tooLong} |`);
+  for (const row of SUMMARY_ROWS) {
+    lines.push(`| ${row.emoji} ${row.label} | ${summary[row.key]} |`);
+  }
   lines.push('');
 
-  const problems = report.results.filter(
-    (r) => r.status !== 'ok' || r.isHttp || r.isTooLong || r.isDuplicate,
-  );
+  const problems = report.results.filter(hasIssue);
 
   if (problems.length === 0) {
     lines.push('✨ No issues found — every link looks good!');
@@ -89,7 +83,7 @@ export function toMarkdownReport(report: ScanReport): string {
   lines.push('');
 
   for (const result of problems) {
-    lines.push(`#### ${statusEmoji(result)} \`${result.url}\``);
+    lines.push(`#### ${STATUS_DISPLAY[result.status].emoji} \`${result.url}\``);
     for (const occurrence of result.occurrences) {
       lines.push(`- ${occurrence.file}:${occurrence.line}:${occurrence.column}`);
     }
@@ -114,23 +108,6 @@ export function toMarkdownReport(report: ScanReport): string {
   }
 
   return lines.join('\n');
-}
-
-function statusEmoji(result: ScannedLinkResult): string {
-  switch (result.status) {
-    case 'ok':
-      return '✅';
-    case 'redirect':
-      return '↪️';
-    case 'broken':
-      return '❌';
-    case 'timeout':
-      return '⏱️';
-    case 'malformed':
-      return '🚫';
-    default:
-      return 'ℹ️';
-  }
 }
 
 /** Writes the Markdown report to disk at `outputPath`. */

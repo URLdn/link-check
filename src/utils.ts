@@ -26,23 +26,29 @@ export async function runWithConcurrency<T, R>(
   return results;
 }
 
+/** Parses a URL, returning `undefined` instead of throwing on invalid input. */
+export function parseUrl(candidate: string): URL | undefined {
+  try {
+    return new URL(candidate);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Returns true when the given string parses as an absolute http(s) URL. */
 export function isValidUrl(candidate: string): boolean {
-  try {
-    const parsed = new URL(candidate);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
+  const protocol = parseUrl(candidate)?.protocol;
+  return protocol === 'http:' || protocol === 'https:';
 }
 
 /** Returns true when the URL uses the insecure `http://` scheme. */
 export function isInsecureHttp(candidate: string): boolean {
-  try {
-    return new URL(candidate).protocol === 'http:';
-  } catch {
-    return false;
-  }
+  return parseUrl(candidate)?.protocol === 'http:';
+}
+
+/** Normalizes an unknown thrown value into a message string. */
+export function toErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**

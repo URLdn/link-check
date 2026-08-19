@@ -1,31 +1,65 @@
-import chalk from 'chalk';
+import chalk, { type ChalkInstance } from 'chalk';
 import type { ScanReport, ScannedLinkResult } from './scanner.js';
 import { formatDuration, truncateUrl } from './utils.js';
+import { URLDN_SHORTENER_URL } from './constants.js';
+import { isFailureStatus, isHealthy, STATUS_DISPLAY, SUMMARY_ROWS, type StatusColor } from './link-status.js';
 
-const URLDN_SHORTENER_URL = 'https://www.urldn.com';
+const COLORS: Record<StatusColor, ChalkInstance> = {
+  green: chalk.green,
+  yellow: chalk.yellow,
+  red: chalk.red,
+  cyan: chalk.cyan,
+  gray: chalk.gray,
+};
 
 /** Prints a single line for a checked link while a scan is in progress (verbose mode). */
 export function printVerboseLine(result: ScannedLinkResult): void {
-  const icon = statusIcon(result);
+  const { symbol, color } = STATUS_DISPLAY[result.status];
   const url = truncateUrl(result.url, 90);
-  console.log(`${icon} ${url} ${chalk.dim(`(${formatDuration(result.durationMs)})`)}`);
+  console.log(`${COLORS[color](symbol)} ${url} ${chalk.dim(`(${formatDuration(result.durationMs)})`)}`);
 }
 
-function statusIcon(result: ScannedLinkResult): string {
-  switch (result.status) {
-    case 'ok':
-      return chalk.green('✓');
-    case 'redirect':
-      return chalk.yellow('⚠');
-    case 'broken':
-      return chalk.red('✖');
-    case 'timeout':
-      return chalk.red('⏱');
-    case 'malformed':
-      return chalk.red('✖');
-    default:
-      return chalk.gray('•');
+interface Section {
+  heading: string;
+  icon: string;
+  color: StatusColor;
+  results: ScannedLinkResult[];
+  /** Maximum number of entries to print before collapsing the rest. */
+  limit?: number;
+  /** Extra text appended to the URL line. */
+  suffix?: (result: ScannedLinkResult) => string;
+  /** Additional dimmed lines printed underneath the URL line. */
+  details?: (result: ScannedLinkResult) => string[];
+  /** Dimmed line printed once, after all entries. */
+  footer?: string;
+}
+
+/** Prints one titled group of results, sharing layout across all report sections. */
+function printSection(section: Section): void {
+  const { results, limit, color, icon } = section;
+  if (results.length === 0) return;
+
+  const paint = COLORS[color];
+  console.log(paint(`\n${section.heading} (${results.length})`));
+
+  const shown = limit === undefined ? results : results.slice(0, limit);
+  for (const result of shown) {
+    const suffix = section.suffix?.(result) ?? '';
+    console.log(`  ${paint(icon)} ${truncateUrl(result.url)}${suffix}`);
+    for (const detail of section.details?.(result) ?? []) {
+      console.log(chalk.dim(`      ${detail}`));
+    }
   }
+
+  if (limit !== undefined && results.length > limit) {
+    console.log(chalk.dim(`  ... and ${results.length - limit} more`));
+  }
+  if (section.footer) console.log(chalk.dim(`      ${section.footer}`));
+}
+
+function redirectChainLine(result: ScannedLinkResult): string[] {
+  if (result.redirectChain.length <= 1) return [];
+  return [`chain: ${[...result.redirectChain, result.finalUrl].join(' → ')}`];
 }
 
 /** Prints the full human-readable console report after a scan completes. */
@@ -36,58 +70,50 @@ export function printConsoleReport(report: ScanReport): void {
   console.log(chalk.bold('urldn-link-check report'));
   console.log(chalk.dim('─'.repeat(48)));
 
-  const ok = results.filter((r) => r.status === 'ok' && !r.isHttp && !r.isTooLong);
-  const redirects = results.filter((r) => r.status === 'redirect');
-  const broken = results.filter(
-    (r) => r.status === 'broken' || r.status === 'malformed' || r.status === 'timeout',
-  );
-  const insecure = results.filter((r) => r.isHttp);
-  const tooLong = results.filter((r) => r.isTooLong);
+  printSection({
+    heading: '✓ Valid links',
+    icon: '✓',
+    color: 'green',
+    results: results.filter(isHealthy),
+    limit: 20,
+  });
 
-  if (ok.length > 0) {
-    console.log(chalk.green(`\n✓ Valid links (${ok.length})`));
-    for (const result of ok.slice(0, 20)) {
-      console.log(`  ${chalk.green('✓')} ${truncateUrl(result.url)}`);
-    }
-    if (ok.length > 20) console.log(chalk.dim(`  ... and ${ok.length - 20} more`));
-  }
+  printSection({
+    heading: '⚠ Redirects',
+    icon: '⚠',
+    color: 'yellow',
+    results: results.filter((r) => r.status === 'redirect'),
+    suffix: (result) => ` ${chalk.dim(`[${result.statusCode}]`)}`,
+    details: redirectChainLine,
+  });
 
-  if (redirects.length > 0) {
-    console.log(chalk.yellow(`\n⚠ Redirects (${redirects.length})`));
-    for (const result of redirects) {
-      console.log(`  ${chalk.yellow('⚠')} ${truncateUrl(result.url)} ${chalk.dim(`[${result.statusCode}]`)}`);
-      if (result.redirectChain.length > 1) {
-        console.log(chalk.dim(`      chain: ${[...result.redirectChain, result.finalUrl].join(' → ')}`));
-      }
-    }
-  }
-
-  if (broken.length > 0) {
-    console.log(chalk.red(`\n✖ Broken (${broken.length})`));
-    for (const result of broken) {
+  printSection({
+    heading: '✖ Broken',
+    icon: '✖',
+    color: 'red',
+    results: results.filter((r) => isFailureStatus(r.status)),
+    suffix: (result) => {
       const location = result.occurrences[0];
-      const where = location ? ` ${chalk.dim(`(${location.file}:${location.line})`)}` : '';
-      console.log(`  ${chalk.red('✖')} ${truncateUrl(result.url)}${where}`);
-      if (result.error) console.log(chalk.dim(`      ${result.error}`));
-    }
-  }
+      return location ? ` ${chalk.dim(`(${location.file}:${location.line})`)}` : '';
+    },
+    details: (result) => (result.error ? [result.error] : []),
+  });
 
-  if (insecure.length > 0) {
-    console.log(chalk.yellow(`\n🔓 Insecure HTTP (${insecure.length})`));
-    for (const result of insecure) {
-      console.log(`  ${chalk.yellow('🔓')} ${truncateUrl(result.url)}`);
-    }
-  }
+  printSection({
+    heading: '🔓 Insecure HTTP',
+    icon: '🔓',
+    color: 'yellow',
+    results: results.filter((r) => r.isHttp),
+  });
 
-  if (tooLong.length > 0) {
-    console.log(chalk.cyan(`\n⚡ Long URLs (${tooLong.length})`));
-    for (const result of tooLong) {
-      console.log(
-        `  ${chalk.cyan('⚡')} ${truncateUrl(result.url)} ${chalk.dim(`(${result.url.length} chars)`)}`,
-      );
-    }
-    console.log(chalk.dim(`      Suggestion: shorten long URLs with URLDN — ${URLDN_SHORTENER_URL}`));
-  }
+  printSection({
+    heading: '⚡ Long URLs',
+    icon: '⚡',
+    color: 'cyan',
+    results: results.filter((r) => r.isTooLong),
+    suffix: (result) => ` ${chalk.dim(`(${result.url.length} chars)`)}`,
+    footer: `Suggestion: shorten long URLs with URLDN — ${URLDN_SHORTENER_URL}`,
+  });
 
   console.log('');
   console.log(chalk.dim('─'.repeat(48)));
@@ -97,10 +123,7 @@ export function printConsoleReport(report: ScanReport): void {
       `Time: ${formatDuration(summary.durationMs)}`,
   );
   console.log(
-    `  ${chalk.green(`${summary.ok} ok`)}  ${chalk.yellow(`${summary.redirects} redirect`)}  ` +
-      `${chalk.red(`${summary.broken} broken`)}  ${chalk.red(`${summary.timeouts} timeout`)}  ` +
-      `${chalk.red(`${summary.malformed} malformed`)}  ${chalk.yellow(`${summary.insecureHttp} http`)}  ` +
-      `${chalk.cyan(`${summary.tooLong} long`)}`,
+    `  ${SUMMARY_ROWS.map((row) => COLORS[row.color](`${summary[row.key]} ${row.shortLabel}`)).join('  ')}`,
   );
   console.log('');
 }

@@ -3,6 +3,8 @@ import * as github from '@actions/github';
 import { resolveConfig } from './config.js';
 import { runScan } from './scanner.js';
 import { toMarkdownReport, writeJsonReport } from './report.js';
+import { shouldFailScan } from './link-status.js';
+import { toErrorMessage } from './utils.js';
 
 const COMMENT_MARKER = '<!-- urldn-link-check-report -->';
 
@@ -65,12 +67,7 @@ export async function runAction(): Promise<void> {
       core.warning('Skipping PR comment: no github-token was provided.');
     }
 
-    const shouldFail =
-      (failOnBroken && report.summary.broken > 0) ||
-      (failOnRedirect && report.summary.redirects > 0) ||
-      (failOnHttp && report.summary.insecureHttp > 0);
-
-    if (shouldFail) {
+    if (shouldFailScan(report.summary, config)) {
       core.setFailed(
         `Link check failed: ${report.summary.broken} broken, ${report.summary.redirects} redirects, ` +
           `${report.summary.insecureHttp} insecure http link(s).`,
@@ -79,7 +76,7 @@ export async function runAction(): Promise<void> {
       core.info('Link check passed.');
     }
   } catch (error) {
-    core.setFailed(error instanceof Error ? error.message : String(error));
+    core.setFailed(toErrorMessage(error));
   }
 }
 
@@ -90,26 +87,20 @@ async function upsertPullRequestComment(token: string, body: string): Promise<vo
   if (!pullRequest) return;
 
   const commentBody = `${COMMENT_MARKER}\n${body}`;
+  const repo = context.repo;
 
   const { data: comments } = await octokit.rest.issues.listComments({
-    owner: context.repo.owner,
-    repo: context.repo.repo,
+    ...repo,
     issue_number: pullRequest.number,
   });
 
   const existing = comments.find((comment) => comment.body?.includes(COMMENT_MARKER));
 
   if (existing) {
-    await octokit.rest.issues.updateComment({
-      owner: context.repo.owner,
-      repo: context.repo.repo,
-      comment_id: existing.id,
-      body: commentBody,
-    });
+    await octokit.rest.issues.updateComment({ ...repo, comment_id: existing.id, body: commentBody });
   } else {
     await octokit.rest.issues.createComment({
-      owner: context.repo.owner,
-      repo: context.repo.repo,
+      ...repo,
       issue_number: pullRequest.number,
       body: commentBody,
     });
