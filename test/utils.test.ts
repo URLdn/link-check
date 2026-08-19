@@ -5,9 +5,32 @@ import {
   isInsecureHttp,
   isValidUrl,
   matchesIgnorePattern,
+  parseUrl,
   runWithConcurrency,
+  toErrorMessage,
   truncateUrl,
 } from '../src/utils.js';
+
+describe('parseUrl', () => {
+  it('returns a URL for parsable input', () => {
+    expect(parseUrl('https://example.com/a')?.host).toBe('example.com');
+  });
+
+  it('returns undefined instead of throwing', () => {
+    expect(parseUrl('not a url')).toBeUndefined();
+  });
+});
+
+describe('toErrorMessage', () => {
+  it('uses the message of an Error', () => {
+    expect(toErrorMessage(new Error('boom'))).toBe('boom');
+  });
+
+  it('stringifies non-Error values', () => {
+    expect(toErrorMessage('boom')).toBe('boom');
+    expect(toErrorMessage(42)).toBe('42');
+  });
+});
 
 describe('isValidUrl', () => {
   it('accepts http and https URLs', () => {

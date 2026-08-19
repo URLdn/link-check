@@ -32,81 +32,58 @@ export async function checkUrl(url: string, options: CheckOptions): Promise<Chec
   const started = Date.now();
   const isHttp = isInsecureHttp(url);
 
+  const result = (fields: ResultFields): CheckResult => ({
+    url,
+    isHttp,
+    redirectChain: [],
+    durationMs: Date.now() - started,
+    ...fields,
+  });
+
   if (!isValidUrl(url)) {
-    return {
-      url,
+    return result({
       status: 'malformed',
-      redirectChain: [],
-      isHttp,
-      durationMs: Date.now() - started,
       error: 'URL is malformed or uses an unsupported protocol',
-    };
+    });
   }
 
   const requestFn = options.requestFn ?? performRequest;
 
   try {
     const { statusCode, redirectChain, finalUrl } = await requestFn(url, options.timeout);
-    const durationMs = Date.now() - started;
+    const status = classifyStatusCode(statusCode, redirectChain.length > 0);
 
-    if (statusCode >= 200 && statusCode < 300) {
-      return {
-        url,
-        status: redirectChain.length > 0 ? 'redirect' : 'ok',
-        statusCode,
-        redirectChain,
-        finalUrl,
-        isHttp,
-        durationMs,
-      };
-    }
-
-    if (statusCode >= 300 && statusCode < 400) {
-      return {
-        url,
-        status: 'redirect',
-        statusCode,
-        redirectChain,
-        finalUrl,
-        isHttp,
-        durationMs,
-      };
-    }
-
-    return {
-      url,
-      status: 'broken',
+    return result({
+      status,
       statusCode,
       redirectChain,
       finalUrl,
-      isHttp,
-      durationMs,
-      error: `Received HTTP ${statusCode}`,
-    };
+      error: status === 'broken' ? `Received HTTP ${statusCode}` : undefined,
+    });
   } catch (error) {
-    const durationMs = Date.now() - started;
     const axiosError = error as AxiosError;
 
     if (axiosError.code === 'ECONNABORTED' || axiosError.message?.includes('timeout')) {
-      return {
-        url,
+      return result({
         status: 'timeout',
-        redirectChain: [],
-        isHttp,
-        durationMs,
         error: `Request timed out after ${options.timeout}ms`,
-      };
+      });
     }
 
-    return {
-      url,
+    return result({
       status: 'broken',
-      redirectChain: [],
-      isHttp,
-      durationMs,
       error: axiosError.message ?? 'Unknown network error',
-    };
+    });
   }
+}
+
+type ResultFields = Omit<CheckResult, 'url' | 'isHttp' | 'durationMs' | 'redirectChain'> &
+  Partial<Pick<CheckResult, 'redirectChain'>>;
+
+function classifyStatusCode(statusCode: number, redirected: boolean): LinkStatus {
+  if (statusCode >= 200 && statusCode < 300) return redirected ? 'redirect' : 'ok';
+  if (statusCode >= 300 && statusCode < 400) return 'redirect';
+  return 'broken';
 }
 
 interface RawRequestResult {

@@ -9,11 +9,16 @@ export interface ExtractedLink {
   label?: string;
 }
 
-const INLINE_LINK_RE = /\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g;
+/** `(url "optional title")` target shared by inline links and images. */
+const LINK_TARGET = String.raw`\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)`;
+/** `[label]` shared by inline links and images. */
+const LINK_LABEL = String.raw`\[([^\]]*)\]`;
+
+const INLINE_LINK_RE = new RegExp(`${LINK_LABEL}${LINK_TARGET}`, 'g');
+const IMAGE_MARKDOWN_RE = new RegExp(`!${LINK_LABEL}${LINK_TARGET}`, 'g');
 const REFERENCE_DEFINITION_RE = /^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s+["'][^"']*["'])?\s*$/;
 const AUTOLINK_RE = /<(https?:\/\/[^\s<>]+)>/g;
 const BARE_URL_RE = /(?<![("'<[])\bhttps?:\/\/[^\s<>()"'\]]+/g;
-const IMAGE_MARKDOWN_RE = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g;
 
 /**
  * Strips fenced and inline code from a line/block so that URLs mentioned

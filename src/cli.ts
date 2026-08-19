@@ -5,6 +5,8 @@ import { resolveConfig } from './config.js';
 import { runScan } from './scanner.js';
 import { printConsoleReport, printVerboseLine } from './formatter.js';
 import { toJsonReport, toMarkdownReport, writeJsonReport } from './report.js';
+import { shouldFailScan } from './link-status.js';
+import { toErrorMessage } from './utils.js';
 import packageJson from '../package.json' with { type: 'json' };
 
 const program = new Command();
@@ -94,20 +96,15 @@ async function main(path: string, rawOptions: Record<string, unknown>): Promise<
       if (!config.json) console.log(chalk.dim(`Report written to ${config.output}`));
     }
 
-    const shouldFail =
-      (config.failOnBroken && report.summary.broken > 0) ||
-      (config.failOnRedirect && report.summary.redirects > 0) ||
-      (config.failOnHttp && report.summary.insecureHttp > 0);
-
-    process.exitCode = shouldFail ? 1 : 0;
+    process.exitCode = shouldFailScan(report.summary, config) ? 1 : 0;
   } catch (error) {
     spinner?.fail('Scan failed');
-    console.error(chalk.red(error instanceof Error ? error.message : String(error)));
+    console.error(chalk.red(toErrorMessage(error)));
     process.exitCode = 2;
   }
 }
 
 program.parseAsync(process.argv).catch((error: unknown) => {
-  console.error(chalk.red(error instanceof Error ? error.message : String(error)));
+  console.error(chalk.red(toErrorMessage(error)));
   process.exitCode = 2;
 });

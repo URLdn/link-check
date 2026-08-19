@@ -14,3 +14,15 @@ export { toJsonReport, toMarkdownReport, writeJsonReport, writeMarkdownReport } 
 export type { JsonReport } from './report.js';
 
 export { printConsoleReport, printVerboseLine } from './formatter.js';
+
+export {
+  hasIssue,
+  isFailureStatus,
+  isHealthy,
+  shouldFailScan,
+  STATUS_DISPLAY,
+  SUMMARY_ROWS,
+} from './link-status.js';
+export type { FailureThresholds, StatusCounts, SummaryRow } from './link-status.js';
+
+export { URLDN_SHORTENER_URL } from './constants.js';
