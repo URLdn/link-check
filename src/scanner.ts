@@ -4,7 +4,7 @@ import type { Config } from './config.js';
 import { DEFAULT_FILE_PATTERNS, DEFAULT_IGNORE_PATTERNS } from './config.js';
 import { extractLinksFromMarkdown, type ExtractedLink } from './markdown.js';
 import { checkUrl, type CheckResult } from './checker.js';
-import { runWithConcurrency, matchesIgnorePattern } from './utils.js';
+import { isInsecureHttp, runWithConcurrency, matchesIgnorePattern } from './utils.js';
 import { formatError, getErrorCode } from './errors.js';
 
 export interface LinkOccurrence extends ExtractedLink {
@@ -119,7 +119,7 @@ export async function runScan(config: Config, events: ScanEvents = {}): Promise<
         url,
         status: 'broken',
         redirectChain: [],
-        isHttp: url.startsWith('http://'),
+        isHttp: isInsecureHttp(url),
         durationMs: 0,
         error: formatError(error),
         errorCode: getErrorCode(error),

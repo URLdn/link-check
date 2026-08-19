@@ -32,18 +32,24 @@ export function getErrorCode(error: unknown): string | undefined {
 export function formatError(error: unknown, includeStack = false): string {
   const messages: string[] = [];
   const stacks: string[] = [];
-  let current: unknown = error;
   const seen = new Set<unknown>();
 
-  while (current !== undefined && current !== null && !seen.has(current)) {
+  const visit = (current: unknown): void => {
+    if (current === undefined || current === null || seen.has(current)) return;
     seen.add(current);
     messages.push(getErrorMessage(current));
     if (includeStack && current instanceof Error && current.stack) stacks.push(current.stack);
-    current =
-      typeof current === 'object' && current !== null && 'cause' in current
-        ? (current as { cause?: unknown }).cause
-        : undefined;
-  }
+
+    if (current instanceof AggregateError) {
+      for (const nested of current.errors) visit(nested);
+    }
+
+    const cause =
+      typeof current === 'object' && 'cause' in current ? (current as { cause?: unknown }).cause : undefined;
+    visit(cause);
+  };
+
+  visit(error);
 
   const message = messages.join(' (caused by: ');
   const chain = messages.length > 1 ? `${message}${')'.repeat(messages.length - 1)}` : message;

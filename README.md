@@ -115,6 +115,10 @@ npx urldn-link-check docs/ --verbose
 | `--verbose` | Log every URL as it is checked | `false` |
 | `--output <file>` | Write the JSON report to this file | — |
 
+Unreadable or otherwise failed files are reported in the scan instead of
+aborting it, so links from other files can still be checked. A scan with file
+errors is considered incomplete and exits with code `2`.
+
 ## GitHub Action usage
 
 ```yaml
@@ -167,6 +171,9 @@ See [`examples/workflows`](./examples/workflows) for a more complete setup
 | `total-links` | Total number of unique links checked |
 | `report-path` | Path to the written JSON report, if `output` was set |
 
+The action also reports unreadable or failed files in its report and fails the
+step when the scan is incomplete.
+
 When run on a pull request, the action posts a single, self-updating comment
 with the full Markdown report (subsequent runs edit the same comment instead
 of piling up new ones), and it always writes a step summary via
@@ -188,6 +195,14 @@ the `Config` object in the [programmatic API](#programmatic-api)):
 | Fail on redirect | `--fail-on-redirect` | `fail-on-redirect` | `failOnRedirect` |
 | Fail on HTTP | `--fail-on-http` | `fail-on-http` | `failOnHttp` |
 | Output file | `--output` | `output` | `output` |
+
+### CLI exit codes
+
+- **`0`** — the scan completed cleanly and no enabled link policy failed.
+- **`1`** — the scan completed, but a configured link policy failed (for
+  example, broken links, redirects, or insecure HTTP links).
+- **`2`** — a configuration or scan-integrity error occurred, including
+  unreadable or otherwise failed files.
 
 ## What gets checked
 
@@ -219,7 +234,9 @@ blocks and inline code spans are intentionally skipped.
   redirects, `✖` broken, plus a summary line.
 - **JSON** (`--json` / `output` input) — a stable, scriptable shape with a
   `summary` object and a `links` array, each entry including every file,
-  line, and column where that URL was referenced.
+  line, and column where that URL was referenced. The report includes
+  `fileErrors` for files that could not be read, `summary.filesFailed`, and
+  `links[].errorCode` when the checker provides an error code.
 - **Markdown** (`--markdown`) — the same content used for GitHub Step
   Summaries and PR comments, safe to pipe into any other Markdown-consuming
   tool.
